@@ -1,0 +1,9 @@
+## T3 Code MCP Subagents & Harness (Override)
+
+When T3 Code MCP tools (`delegate_task`, `orchestrator_capabilities`) are available in this session, **always use `delegate_task` by name** for every subagent spawned by `poteto-mode`, its playbooks, and routed skills (`arena`, `swarm`, `interrogate`, `how`, `no-comments`, etc.) instead of native subagent tools (`Task`, `Agent`, `spawn_agent`, `task`, `invoke_subagent`). If T3 Code MCP tools are absent, ignore this section and follow the standard Harness rules above.
+
+- **Model & provider discovery:** Call `orchestrator_capabilities` once per thread before the first `delegate_task`. Resolve each role's model and reasoning effort from the pstack settings file (or skill defaults) into real `target: { providerInstanceId, model, options }` values. Cross-vendor panels (`arena`, `interrogate`, cross-model review) should use distinct providers from the catalog rather than falling back to the parent model.
+- **`poteto-agent` & `worker.md`:** Since `delegate_task` starts with no parent history, open every delegated `task` with `Read <abs-path>/worker.md before anything else.` and (for `poteto-agent` roles) `Read <abs-path>/SKILL.md in full, including its Principles section, before any work.`, followed by the goal and concrete task.
+- **Worktrees & async execution:** Map `environment: "cloud"` or isolated worker branches to `isolation: "worktree"` (never create a child worktree in the shell). Use `mode: "async"` for parallel fan-out, follow `next`, and never poll `task_status` or `sleep`.
+- **Retries & cancellation:** Follow pstack's fresh-subagent rule by starting a new `delegate_task` for every fix round or re-check (never `t3_thread_send`). Use `task_cancel` to stop unneeded delegates (never `t3_thread_interrupt`).
+- **PRs & recurring loops:** When T3 Code MCP provides `link_pull_request` / `watch_pull_request` or `schedule_task`, prefer them over shell polling or `/loop` where applicable.

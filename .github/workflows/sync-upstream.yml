@@ -1,0 +1,82 @@
+name: Sync upstream pstack & apply T3 Code MCP overlay
+
+on:
+  schedule:
+    # Twice daily (03:17 and 15:17 UTC)
+    - cron: "17 3,15 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Force re-sync and re-apply T3 overlay even if upstream SHA is unchanged"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-pstack
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Fetch upstream backnotprop/pstack
+        id: upstream
+        run: |
+          git remote add upstream https://github.com/backnotprop/pstack.git 2>/dev/null || true
+          git fetch --depth 1 upstream main
+          UPSTREAM_SHA=$(git rev-parse upstream/main)
+          UPSTREAM_SHORT=$(git rev-parse --short upstream/main)
+          LAST_SHA=$(tr -d '[:space:]' < t3-overlay/UPSTREAM_SHA 2>/dev/null || echo "")
+
+          echo "sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
+          echo "short=$UPSTREAM_SHORT" >> "$GITHUB_OUTPUT"
+          echo "last_sha=$LAST_SHA" >> "$GITHUB_OUTPUT"
+
+          if [ "$UPSTREAM_SHA" = "$LAST_SHA" ] && [ "${{ inputs.force }}" != "true" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Upstream unchanged at $UPSTREAM_SHORT."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "Upstream changed: ${LAST_SHA:-none} -> $UPSTREAM_SHORT"
+          fi
+
+      - name: Sync upstream files and apply T3 Code MCP overlay
+        if: steps.upstream.outputs.changed == 'true'
+        run: |
+          mkdir -p /tmp/upstream-tree
+          git archive upstream/main | tar -x -C /tmp/upstream-tree
+
+          rsync -a --delete \
+            --exclude .git \
+            --exclude .github \
+            --exclude t3-overlay \
+            /tmp/upstream-tree/ ./
+
+          printf '%s\n' "${{ steps.upstream.outputs.sha }}" > t3-overlay/UPSTREAM_SHA
+
+          python3 t3-overlay/patch-t3.py
+          python3 t3-overlay/patch-t3.py --check
+
+      - name: Commit and push updates
+        if: steps.upstream.outputs.changed == 'true'
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "No effective changes after sync and patch."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+          git commit -m "sync: backnotprop/pstack @ ${{ steps.upstream.outputs.short }} + T3 Code MCP overlay"
+          git push origin main
