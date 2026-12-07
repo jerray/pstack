@@ -27,12 +27,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 0
 
       - name: Fetch upstream backnotprop/pstack
         id: upstream
         run: |
           git remote add upstream https://github.com/backnotprop/pstack.git 2>/dev/null || true
-          git fetch --depth 1 upstream main
+          git fetch upstream main
           UPSTREAM_SHA=$(git rev-parse upstream/main)
           UPSTREAM_SHORT=$(git rev-parse --short upstream/main)
           LAST_SHA=$(tr -d '[:space:]' < t3-overlay/UPSTREAM_SHA 2>/dev/null || echo "")
@@ -41,17 +42,29 @@ jobs:
           echo "short=$UPSTREAM_SHORT" >> "$GITHUB_OUTPUT"
           echo "last_sha=$LAST_SHA" >> "$GITHUB_OUTPUT"
 
-          if [ "$UPSTREAM_SHA" = "$LAST_SHA" ] && [ "${{ inputs.force }}" != "true" ]; then
+          IS_ANCESTOR=false
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            IS_ANCESTOR=true
+          fi
+
+          if [ "$UPSTREAM_SHA" = "$LAST_SHA" ] && [ "$IS_ANCESTOR" = "true" ] && [ "${{ inputs.force }}" != "true" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "Upstream unchanged at $UPSTREAM_SHORT."
+            echo "Upstream unchanged and already merged at $UPSTREAM_SHORT."
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "Upstream changed: ${LAST_SHA:-none} -> $UPSTREAM_SHORT"
+            echo "Sync needed: last=${LAST_SHA:-none}, upstream=$UPSTREAM_SHORT, ancestor=$IS_ANCESTOR"
           fi
 
       - name: Sync upstream files and apply T3 Code MCP overlay
         if: steps.upstream.outputs.changed == 'true'
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if ! git merge-base --is-ancestor upstream/main HEAD; then
+            git merge -s ours --no-commit --no-ff upstream/main
+          fi
+
           mkdir -p /tmp/upstream-tree
           git archive upstream/main | tar -x -C /tmp/upstream-tree
 
@@ -69,7 +82,7 @@ jobs:
       - name: Commit and push updates
         if: steps.upstream.outputs.changed == 'true'
         run: |
-          if [ -z "$(git status --porcelain)" ]; then
+          if [ -z "$(git status --porcelain)" ] && [ ! -f .git/MERGE_HEAD ]; then
             echo "No effective changes after sync and patch."
             exit 0
           fi
